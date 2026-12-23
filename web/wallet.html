@@ -1,0 +1,64 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChainLedger - Wallet</title><link rel="stylesheet" href="/style.css"></head><body>
+<header id="hdr"></header>
+<main>
+<h1>Wallet</h1>
+<div class="grid g2">
+  <div class="card">
+    <h2>My wallets</h2>
+    <table><thead><tr><th>Name</th><th>Address</th><th class="right">Balance</th></tr></thead><tbody id="wRows"></tbody></table>
+    <div class="row" style="margin-top:12px"><div><label>New wallet name</label><input id="wname" placeholder="alice"></div><div style="flex:0"><button id="wcreate">Create wallet</button></div></div>
+    <div id="wmsg" class="msg"></div>
+  </div>
+  <div class="card">
+    <h2>Send coins</h2>
+    <label>From wallet</label><select id="from"></select>
+    <label>To (address, or the name of another wallet on this node)</label><input id="to" placeholder="CL...">
+    <div class="row"><div><label>Amount</label><input id="amount" type="number" min="1" value="10"></div><div><label>Fee (optional)</label><input id="fee" type="number" min="0" value="1"></div></div>
+    <div style="margin-top:12px"><button id="send">Send transaction</button></div>
+    <div id="smsg" class="msg"></div>
+    <p class="muted" style="font-size:13px">A transaction is confirmed when a miner puts it into a block. Pending transactions are shown below.</p>
+  </div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Pending transactions</h2>
+    <table><thead><tr><th>From</th><th>To</th><th class="right">Amount</th><th class="right">Fee</th></tr></thead><tbody id="pRows"></tbody></table></div>
+  <div class="card"><h2>History of <span id="hname" class="pill">-</span></h2>
+    <table><thead><tr><th>Block</th><th>Type</th><th>With</th><th class="right">Amount</th></tr></thead><tbody id="hRows"></tbody></table></div>
+</div>
+</main>
+<script src="/common.js"></script>
+<script>
+header('wallet');
+let wl = [], selected = null;
+async function load() {
+  wl = await api('/api/wallets');
+  wRows.innerHTML = wl.map(w => '<tr style="cursor:pointer" data-n="' + esc(w.name) + '"><td><b>' + esc(w.name) + '</b></td><td class="mono">' + esc(w.address) + '</td><td class="right"><b>' + w.balance + '</b></td></tr>').join('');
+  wRows.querySelectorAll('tr').forEach(tr => tr.onclick = () => { selected = tr.dataset.n; history_(); });
+  const cur = from.value;
+  from.innerHTML = wl.map(w => '<option>' + esc(w.name) + '</option>').join('');
+  if (cur) from.value = cur;
+  if (!selected && wl.length) selected = wl[0].name;
+  const m = await api('/api/mempool');
+  const nameOf = a => { const w = wl.find(x => x.address === a); return w ? w.name : short(a, 8); };
+  pRows.innerHTML = m.length ? m.map(t => '<tr><td>' + esc(nameOf(t.from)) + '</td><td>' + esc(nameOf(t.to)) + '</td><td class="right">' + t.amount + '</td><td class="right">' + t.fee + '</td></tr>').join('') : '<tr><td colspan="4" class="muted">No pending transactions</td></tr>';
+  history_();
+}
+async function history_() {
+  const w = wl.find(x => x.name === selected); if (!w) return;
+  hname.textContent = w.name;
+  const a = await api('/api/address/' + w.address);
+  hRows.innerHTML = a.txs.length ? a.txs.slice(0, 12).map(t => {
+    const out = t.from === w.address;
+    const type = t.coinbase ? '<span class="pill cb">mining reward</span>' : out ? '<span class="pill off">sent</span>' : '<span class="pill on">received</span>';
+    const other = t.coinbase ? '-' : out ? t.to : t.from;
+    return '<tr><td>' + t.block_height + '</td><td>' + type + '</td><td class="mono">' + short(other, 6) + '</td><td class="right">' + (out ? '-' + (t.amount + t.fee) : '+' + t.amount) + '</td></tr>';
+  }).join('') : '<tr><td colspan="4" class="muted">No transactions yet</td></tr>';
+}
+wcreate.onclick = async () => { const r = await api('/api/wallets/create', { name: wname.value.trim() }); wmsg.className = 'msg ' + (r.ok ? 'ok' : 'err'); wmsg.textContent = r.ok ? 'Wallet created.' : r.error; if (r.ok) { selected = wname.value.trim(); wname.value = ''; load(); } };
+send.onclick = async () => {
+  const r = await api('/api/send', { from: from.value, to: to.value.trim(), amount: amount.value, fee: fee.value });
+  smsg.className = 'msg ' + (r.ok ? 'ok' : 'err'); smsg.textContent = r.ok ? 'Transaction sent: ' + short(r.id, 12) : r.error; if (r.ok) load();
+};
+load(); setInterval(load, 2000);
+</script></body></html>

@@ -1,0 +1,92 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChainLedger - Node dashboard</title><link rel="stylesheet" href="/style.css"></head><body>
+<header id="hdr"></header>
+<main>
+<h1>Node dashboard</h1>
+<div class="grid g4">
+  <div class="card stat"><div class="v" id="height">-</div><div class="l">Chain length (blocks)</div></div>
+  <div class="card stat"><div class="v" id="peers">-</div><div class="l">Connected peers</div></div>
+  <div class="card stat"><div class="v" id="rate">-</div><div class="l">Mining rate</div></div>
+  <div class="card stat"><div class="v" id="mempool">-</div><div class="l">Pending transactions</div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card">
+    <h2>Mining <span id="mstate" class="pill off">stopped</span></h2>
+    <div class="row">
+      <div><label>OpenMP threads</label><select id="threads"></select></div>
+      <div><button id="mbtn">Start mining</button></div>
+    </div>
+    <canvas id="spark" width="520" height="90"></canvas>
+    <div class="muted" style="font-size:13px">Reward wallet: <span id="mwallet"></span> | difficulty <span id="diff"></span> bits | reward <span id="reward"></span> coins</div>
+  </div>
+  <div class="card">
+    <h2>Node statistics</h2>
+    <table>
+      <tr><td>Blocks mined by this node</td><td class="right" id="s_mined">-</td></tr>
+      <tr><td>Blocks received from peers</td><td class="right" id="s_recv">-</td></tr>
+      <tr><td>Transactions received</td><td class="right" id="s_tx">-</td></tr>
+      <tr><td>Chain reorganisations (forks resolved)</td><td class="right" id="s_reorg">-</td></tr>
+      <tr><td>Orphan blocks waiting / rejected blocks</td><td class="right" id="s_orph">-</td></tr>
+      <tr><td>Total hashes computed</td><td class="right" id="s_hash">-</td></tr>
+      <tr><td>Uptime</td><td class="right" id="s_up">-</td></tr>
+    </table>
+  </div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card">
+    <h2>Peers</h2>
+    <table><thead><tr><th>Address</th><th>Direction</th><th class="right">Height</th></tr></thead><tbody id="peerRows"></tbody></table>
+    <div class="row" style="margin-top:10px"><div><label>Add peer (host:port)</label><input id="peerAddr" placeholder="127.0.0.1:9002"></div><div style="flex:0"><button class="sec" id="addPeer">Connect</button></div></div>
+    <div id="pmsg" class="msg"></div>
+  </div>
+  <div class="card">
+    <h2>Latest blocks</h2>
+    <table><thead><tr><th>#</th><th>Hash</th><th>Tx</th></tr></thead><tbody id="blockRows"></tbody></table>
+  </div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Event log</h2><div class="log" id="log"></div></div>
+</main>
+<script src="/common.js"></script>
+<script>
+header('dashboard');
+const hist = [];
+let mining = false;
+const sel = document.getElementById('threads');
+async function init() {
+  const s = await api('/api/status');
+  for (let i = 1; i <= Math.max(8, s.cores); i++) { const o = document.createElement('option'); o.value = i; o.textContent = i + (i === 1 ? ' thread' : ' threads'); sel.appendChild(o); }
+  sel.value = s.threads;
+}
+function spark() {
+  const c = document.getElementById('spark'), x = c.getContext('2d');
+  x.clearRect(0, 0, c.width, c.height);
+  if (hist.length < 2) return;
+  const max = Math.max(...hist, 1);
+  x.strokeStyle = '#2563eb'; x.lineWidth = 2; x.beginPath();
+  hist.forEach((v, i) => { const px = i * c.width / Math.max(hist.length - 1, 1), py = c.height - 8 - (v / max) * (c.height - 16); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+  x.stroke();
+}
+async function refresh() {
+  const s = await api('/api/status');
+  height.textContent = s.height; peers.textContent = s.peers; rate.textContent = s.mining ? fmtRate(s.hashrate) : 'idle';
+  mempool.textContent = s.mempool; mining = s.mining;
+  mstate.textContent = s.mining ? 'running' : 'stopped'; mstate.className = 'pill ' + (s.mining ? 'on' : 'off');
+  mbtn.textContent = s.mining ? 'Stop mining' : 'Start mining'; mbtn.className = s.mining ? 'red' : '';
+  mwallet.textContent = s.miner_wallet; diff.textContent = s.difficulty; reward.textContent = s.reward;
+  s_mined.textContent = s.blocks_mined; s_recv.textContent = s.blocks_received; s_tx.textContent = s.tx_received;
+  s_reorg.textContent = s.reorgs; s_orph.textContent = s.orphans + ' / ' + s.invalid_blocks;
+  s_hash.textContent = s.total_hashes.toLocaleString(); s_up.textContent = fmtTime(s.uptime);
+  hist.push(s.mining ? s.hashrate : 0); if (hist.length > 60) hist.shift(); spark();
+  const p = await api('/api/peers');
+  peerRows.innerHTML = p.length ? p.map(x => '<tr><td class="mono">' + esc(x.address) + '</td><td>' + (x.inbound ? 'incoming' : 'outgoing') + '</td><td class="right">' + x.height + '</td></tr>').join('') : '<tr><td colspan="3" class="muted">No peers connected</td></tr>';
+  const b = await api('/api/blocks?count=6');
+  blockRows.innerHTML = b.blocks.map(x => '<tr><td>' + x.height + '</td><td class="mono"><a href="/explorer#block/' + x.height + '">' + short(x.hash, 8) + '</a></td><td>' + (x.ntx - 1) + '</td></tr>').join('');
+  const e = await api('/api/events');
+  const lg = document.getElementById('log'); const atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 20;
+  lg.textContent = e.join('\n'); if (atEnd) lg.scrollTop = lg.scrollHeight;
+}
+mbtn.onclick = async () => { await api('/api/mining', { action: mining ? 'stop' : 'start', threads: sel.value }); refresh(); };
+sel.onchange = async () => { await api('/api/mining', { threads: sel.value }); };
+addPeer.onclick = async () => { const r = await api('/api/peers/add', { address: peerAddr.value.trim() }); pmsg.className = 'msg ' + (r.ok ? 'ok' : 'err'); pmsg.textContent = r.ok ? 'Connecting...' : r.error; };
+init().then(() => { refresh(); setInterval(refresh, 1000); });
+</script></body></html>
